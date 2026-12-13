@@ -2,10 +2,12 @@ package datafy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/hashicorp/terraform-provider-aws/version"
 )
@@ -13,12 +15,12 @@ import (
 const DefaultUrl = "https://iac.datafy.io"
 
 type Client interface {
-	GetVolume(volumeId string) (*Volume, error)
-	CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotRequest) (*RestoredVolume, error)
-	CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, error)
-	AttachVolume(instanceId string, volumeId string, deviceName string) error
-	DetachVolume(instanceId string, volumeId string) error
-	ModifyVolume(volumeId string, req ModifyVolumeRequest) error
+	GetVolume(ctx context.Context, volumeId string) (*Volume, error)
+	CreateVolumeFromSnapshot(ctx context.Context, req CreateVolumeFromSnapshotRequest) (*RestoredVolume, error)
+	CreateDatafiedVolume(ctx context.Context, req CreateVolumeRequest) (*Volume, error)
+	AttachVolume(ctx context.Context, instanceId string, volumeId string, deviceName string) error
+	DetachVolume(ctx context.Context, instanceId string, volumeId string) error
+	ModifyVolume(ctx context.Context, volumeId string, req ModifyVolumeRequest) error
 }
 
 type CreateVolumeRequest struct {
@@ -123,14 +125,22 @@ type errorResponse struct {
 }
 
 type ClientImpl struct {
-	url   string
-	token string
+	url        string
+	token      string
+	httpClient *http.Client
 }
 
 var _ Client = (*ClientImpl)(nil)
 
+// httpTimeout bounds every Datafy request, including reading the response body.
+const httpTimeout = 10 * time.Second
+
 func NewDatafyClient(url string, token string) *ClientImpl {
-	return &ClientImpl{url: url, token: token}
+	return &ClientImpl{
+		url:        url,
+		token:      token,
+		httpClient: &http.Client{Timeout: httpTimeout},
+	}
 }
 
 func toError(response *http.Response) error {
@@ -146,7 +156,7 @@ func drain(response *http.Response) {
 	response.Body.Close()
 }
 
-func (c *ClientImpl) sendRequest(method, endpoint string, body any) (*http.Response, error) {
+func (c *ClientImpl) sendRequest(ctx context.Context, method, endpoint string, body any) (*http.Response, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -156,18 +166,17 @@ func (c *ClientImpl) sendRequest(method, endpoint string, body any) (*http.Respo
 		bodyReader = bytes.NewReader(b)
 	}
 
-	req, err := http.NewRequest(method, fmt.Sprintf("%s/%s", c.url, endpoint), bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("%s/%s", c.url, endpoint), bodyReader)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Add("User-Agent", fmt.Sprintf("terraform-provider-datafyaws/%s (datafy.io)", version.ProviderVersion))
 	req.Header.Add("Authorization", fmt.Sprintf("Bearer %s", c.token))
-	client := &http.Client{}
-	return client.Do(req)
+	return c.httpClient.Do(req)
 }
 
-func (c *ClientImpl) GetVolume(volumeId string) (*Volume, error) {
-	resp, err := c.sendRequest(http.MethodGet, fmt.Sprintf("api/v1/aws/volumes/%s", volumeId), nil)
+func (c *ClientImpl) GetVolume(ctx context.Context, volumeId string) (*Volume, error) {
+	resp, err := c.sendRequest(ctx, http.MethodGet, fmt.Sprintf("api/v1/aws/volumes/%s", volumeId), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +197,7 @@ func (c *ClientImpl) GetVolume(volumeId string) (*Volume, error) {
 	return nil, fmt.Errorf("%s", resp.Status)
 }
 
-func (c *ClientImpl) CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotRequest) (*RestoredVolume, error) {
+func (c *ClientImpl) CreateVolumeFromSnapshot(ctx context.Context, req CreateVolumeFromSnapshotRequest) (*RestoredVolume, error) {
 	request := createFromSnapshotsRequest{
 		Source: createFromSnapshotsSource{
 			DatafySnapshotId: req.DatafySnapshotId,
@@ -204,7 +213,7 @@ func (c *ClientImpl) CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotReques
 		},
 	}
 
-	resp, err := c.sendRequest(http.MethodPost, "api/v1/aws/volumes/create-from-snapshots", request)
+	resp, err := c.sendRequest(ctx, http.MethodPost, "api/v1/aws/volumes/create-from-snapshots", request)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +230,7 @@ func (c *ClientImpl) CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotReques
 	return nil, toError(resp)
 }
 
-func (c *ClientImpl) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, error) {
+func (c *ClientImpl) CreateDatafiedVolume(ctx context.Context, req CreateVolumeRequest) (*Volume, error) {
 	request := createDatafiedVolumeRequest{
 		VolumeProperties: createDatafiedVolumeProperties{
 			AvailabilityZone: req.AvailabilityZone,
@@ -237,7 +246,7 @@ func (c *ClientImpl) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, err
 		},
 	}
 
-	resp, err := c.sendRequest(http.MethodPost, "api/v1/aws/volumes/create-autoscaling-volume", request)
+	resp, err := c.sendRequest(ctx, http.MethodPost, "api/v1/aws/volumes/create-autoscaling-volume", request)
 	if err != nil {
 		return nil, err
 	}
@@ -254,13 +263,13 @@ func (c *ClientImpl) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, err
 	return nil, toError(resp)
 }
 
-func (c *ClientImpl) AttachVolume(instanceId string, volumeId string, deviceName string) error {
+func (c *ClientImpl) AttachVolume(ctx context.Context, instanceId string, volumeId string, deviceName string) error {
 	request := attachVolumeRequest{
 		InstanceId: instanceId,
 		DeviceName: deviceName,
 	}
 
-	resp, err := c.sendRequest(http.MethodPost, fmt.Sprintf("api/v1/aws/volumes/%s/attach", volumeId), request)
+	resp, err := c.sendRequest(ctx, http.MethodPost, fmt.Sprintf("api/v1/aws/volumes/%s/attach", volumeId), request)
 	if err != nil {
 		return err
 	}
@@ -273,12 +282,12 @@ func (c *ClientImpl) AttachVolume(instanceId string, volumeId string, deviceName
 	return fmt.Errorf("%s", resp.Status)
 }
 
-func (c *ClientImpl) DetachVolume(instanceId string, volumeId string) error {
+func (c *ClientImpl) DetachVolume(ctx context.Context, instanceId string, volumeId string) error {
 	request := detachVolumeRequest{
 		InstanceId: instanceId,
 	}
 
-	resp, err := c.sendRequest(http.MethodPost, fmt.Sprintf("api/v1/aws/volumes/%s/detach", volumeId), request)
+	resp, err := c.sendRequest(ctx, http.MethodPost, fmt.Sprintf("api/v1/aws/volumes/%s/detach", volumeId), request)
 	if err != nil {
 		return err
 	}
@@ -291,14 +300,14 @@ func (c *ClientImpl) DetachVolume(instanceId string, volumeId string) error {
 	return fmt.Errorf("%s", resp.Status)
 }
 
-func (c *ClientImpl) ModifyVolume(volumeId string, req ModifyVolumeRequest) error {
+func (c *ClientImpl) ModifyVolume(ctx context.Context, volumeId string, req ModifyVolumeRequest) error {
 	request := modifyVolumeRequest{
 		VolumeSizeGb:     req.SizeGb,
 		VolumeIops:       req.Iops,
 		VolumeThroughput: req.Throughput,
 	}
 
-	resp, err := c.sendRequest(http.MethodPost, fmt.Sprintf("api/v1/aws/volumes/%s/modify", volumeId), request)
+	resp, err := c.sendRequest(ctx, http.MethodPost, fmt.Sprintf("api/v1/aws/volumes/%s/modify", volumeId), request)
 	if err != nil {
 		return err
 	}

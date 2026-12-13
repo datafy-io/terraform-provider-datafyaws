@@ -60,7 +60,7 @@ func TestModifyVolume_success(t *testing.T) {
 
 	// Call ModifyVolume
 	sizeGb := int32(100)
-	err := client.ModifyVolume("vol-abc123", ModifyVolumeRequest{SizeGb: &sizeGb})
+	err := client.ModifyVolume(t.Context(), "vol-abc123", ModifyVolumeRequest{SizeGb: &sizeGb})
 
 	// Assert no error
 	if err != nil {
@@ -79,7 +79,7 @@ func TestModifyVolume_apiError(t *testing.T) {
 
 	// Call ModifyVolume
 	sizeGb := int32(100)
-	err := client.ModifyVolume("vol-abc123", ModifyVolumeRequest{SizeGb: &sizeGb})
+	err := client.ModifyVolume(t.Context(), "vol-abc123", ModifyVolumeRequest{SizeGb: &sizeGb})
 
 	// Assert error message equals expected message
 	if err == nil {
@@ -162,7 +162,7 @@ func TestCreateDatafiedVolume_flags(t *testing.T) {
 			}))
 			defer cleanup()
 
-			if _, err := client.CreateDatafiedVolume(testCase.request); err != nil {
+			if _, err := client.CreateDatafiedVolume(t.Context(), testCase.request); err != nil {
 				t.Fatalf("Expected no error, got: %v", err)
 			}
 		})
@@ -217,7 +217,7 @@ func TestCreateVolumeFromSnapshot_mode(t *testing.T) {
 			}))
 			defer cleanup()
 
-			if _, err := client.CreateVolumeFromSnapshot(tt.req); err != nil {
+			if _, err := client.CreateVolumeFromSnapshot(t.Context(), tt.req); err != nil {
 				t.Fatalf("Expected no error, got: %v", err)
 			}
 		})
