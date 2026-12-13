@@ -601,7 +601,7 @@ func testAccDatafyCheckVolumeDestroy(ctx context.Context) resource.TestCheckFunc
 				continue
 			}
 
-			if volume, _ := acctest.DatafyClient.GetVolume(rs.Primary.ID); volume != nil && volume.IsDatafied {
+			if volume, _ := acctest.DatafyClient.GetVolume(ctx, rs.Primary.ID); volume != nil && volume.IsDatafied {
 				dvo, err := conn.DescribeVolumes(datafy.DescribeDatafiedVolumesInput(rs.Primary.ID))
 				if err != nil {
 					return err
