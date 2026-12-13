@@ -46,7 +46,7 @@ func resourceVolumeAttachment() *schema.Resource {
 				// once the volume is managed, datafy has control on the volume, and it can't be updated via terraform.
 				if changes := diff.GetChangedKeysPrefix(""); len(changes) > 0 {
 					dc := meta.(*conns.AWSClient).DatafyClient(ctx)
-					if datafyVolume, err := dc.GetVolume(vId.(string)); err == nil {
+					if datafyVolume, err := dc.GetVolume(ctx, vId.(string)); err == nil {
 						if datafyVolume.IsManaged {
 							return fmt.Errorf("can't modify EBS Volume Attachment (%s) of a datafid EBS Volume (%s). Changed keys: (%s)", diff.Id(), vId.(string), strings.Join(changes, ","))
 						}
@@ -131,9 +131,9 @@ func resourceVolumeAttachmentCreate(ctx context.Context, d *schema.ResourceData,
 		}
 
 		dc := meta.(*conns.AWSClient).DatafyClient(ctx)
-		if datafyVolume, err := dc.GetVolume(volumeID); err == nil {
+		if datafyVolume, err := dc.GetVolume(ctx, volumeID); err == nil {
 			if datafyVolume.IsManaged {
-				err := dc.AttachVolume(instanceID, volumeID, deviceName)
+				err := dc.AttachVolume(ctx, instanceID, volumeID, deviceName)
 				if err != nil {
 					return sdkdiag.AppendErrorf(diags, "attaching datafy managed EBS Volume (%s) to EC2 Instance (%s): %s", volumeID, instanceID, err)
 				}
@@ -197,7 +197,7 @@ func resourceVolumeAttachmentRead(ctx context.Context, d *schema.ResourceData, m
 	if !d.IsNewResource() && tfresource.NotFound(err) {
 		// if not found on aws, it may mean we datafied it and deleted the volume
 		dc := meta.(*conns.AWSClient).DatafyClient(ctx)
-		if datafyVolume, err := dc.GetVolume(volumeID); err == nil {
+		if datafyVolume, err := dc.GetVolume(ctx, volumeID); err == nil {
 			// A managed volume is attached while any of its datafy volumes is attached to the
 			// instance; the datafy volumes' device names are Datafy's, not device_name.
 			if datafyVolume.IsManaged {
@@ -254,7 +254,7 @@ func resourceVolumeAttachmentDelete(ctx context.Context, d *schema.ResourceData,
 	volumeID := d.Get("volume_id").(string)
 
 	dc := meta.(*conns.AWSClient).DatafyClient(ctx)
-	if datafyVolume, err := dc.GetVolume(volumeID); err == nil {
+	if datafyVolume, err := dc.GetVolume(ctx, volumeID); err == nil {
 		if datafyVolume.IsManaged {
 			dvo, err := conn.DescribeVolumes(ctx, datafy.DescribeDatafiedVolumesInput(volumeID))
 			if err != nil {
@@ -275,7 +275,7 @@ func resourceVolumeAttachmentDelete(ctx context.Context, d *schema.ResourceData,
 				volumesToDelete[aws.ToString(volume.VolumeId)] = aws.ToString(volume.Attachments[0].Device)
 			}
 
-			err = dc.DetachVolume(instanceID, volumeID)
+			err = dc.DetachVolume(ctx, instanceID, volumeID)
 			if err != nil {
 				return sdkdiag.AppendErrorf(diags, "detaching datafy EBS volume (%s) from EC2 Instance (%s): %s", volumeID, instanceID, err)
 			}
