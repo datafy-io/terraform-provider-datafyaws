@@ -165,7 +165,7 @@ func setTagsOut(ctx context.Context, tags any) {
 }
 
 func updateVolumeTags(ctx context.Context, conn *ec2.Client, dc datafy.Client, identifier string, oldTagsMap, newTagsMap any, optFns ...func(*ec2.Options)) error {
-	if datafyVolume, err := dc.GetVolume(identifier); err == nil {
+	if datafyVolume, err := dc.GetVolume(ctx, identifier); err == nil {
 		if datafyVolume.IsManaged {
 			dvo, err := conn.DescribeVolumes(ctx, datafy.DescribeDatafiedVolumesInput(identifier))
 			if err != nil {
