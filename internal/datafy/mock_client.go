@@ -32,7 +32,7 @@ func (m *MockClient) SetVolume(volumeId string, volume *Volume) {
 	m.volumes[volumeId] = volume
 }
 
-func (m *MockClient) GetVolume(volumeId string) (*Volume, error) {
+func (m *MockClient) GetVolume(ctx context.Context, volumeId string) (*Volume, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -49,7 +49,7 @@ func (m *MockClient) SetRestoredVolume(dsnapId string, restoredVolume *RestoredV
 	m.restoredVolumes[dsnapId] = restoredVolume
 }
 
-func (m *MockClient) CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotRequest) (*RestoredVolume, error) {
+func (m *MockClient) CreateVolumeFromSnapshot(ctx context.Context, req CreateVolumeFromSnapshotRequest) (*RestoredVolume, error) {
 	m.mu.RLock()
 	restoredVolume, exists := m.restoredVolumes[req.DatafySnapshotId]
 	m.mu.RUnlock()
@@ -72,7 +72,7 @@ func (m *MockClient) CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotReques
 	}
 
 	for range 2 {
-		if _, err := m.ec2Client.CreateVolume(context.Background(), &ec2.CreateVolumeInput{
+		if _, err := m.ec2Client.CreateVolume(ctx, &ec2.CreateVolumeInput{
 			AvailabilityZone: volume.AvailabilityZone,
 			Size:             aws.Int32(10),
 			VolumeType:       types.VolumeTypeGp2,
@@ -106,13 +106,13 @@ func (m *MockClient) CreateVolumeFromSnapshot(req CreateVolumeFromSnapshotReques
 	return restoredVolume, nil
 }
 
-func (m *MockClient) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, error) {
+func (m *MockClient) CreateDatafiedVolume(ctx context.Context, req CreateVolumeRequest) (*Volume, error) {
 	// AWS rejects synthetic vol-ids in DescribeVolumes with
 	// InvalidParameterValue, not InvalidVolume.NotFound. The provider's Read
 	// path only treats the latter as "missing → fall back to Datafy". Harvest
 	// a real AWS-issued vol-id by creating a tiny volume and immediately
 	// deleting it; refresh-after-create then surfaces it as NotFound.
-	probe, err := m.ec2Client.CreateVolume(context.Background(), &ec2.CreateVolumeInput{
+	probe, err := m.ec2Client.CreateVolume(ctx, &ec2.CreateVolumeInput{
 		AvailabilityZone: aws.String(req.AvailabilityZone),
 		Size:             aws.Int32(1),
 		VolumeType:       types.VolumeTypeGp2,
@@ -121,7 +121,7 @@ func (m *MockClient) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, err
 		return nil, err
 	}
 	sourceVolumeId := aws.ToString(probe.VolumeId)
-	if _, err := m.ec2Client.DeleteVolume(context.Background(), &ec2.DeleteVolumeInput{VolumeId: &sourceVolumeId}); err != nil {
+	if _, err := m.ec2Client.DeleteVolume(ctx, &ec2.DeleteVolumeInput{VolumeId: &sourceVolumeId}); err != nil {
 		return nil, err
 	}
 
@@ -147,7 +147,7 @@ func (m *MockClient) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, err
 	}
 
 	for range arraySize {
-		if _, err := m.ec2Client.CreateVolume(context.Background(), &ec2.CreateVolumeInput{
+		if _, err := m.ec2Client.CreateVolume(ctx, &ec2.CreateVolumeInput{
 			AvailabilityZone: aws.String(req.AvailabilityZone),
 			Size:             aws.Int32(int32(req.DiskSize)),
 			VolumeType:       types.VolumeTypeGp3,
@@ -178,8 +178,8 @@ func (m *MockClient) CreateDatafiedVolume(req CreateVolumeRequest) (*Volume, err
 	return source, nil
 }
 
-func (m *MockClient) AttachVolume(instanceId string, volumeId string, _ string) error {
-	dvo, err := m.ec2Client.DescribeVolumes(context.Background(), DescribeDatafiedVolumesInput(volumeId))
+func (m *MockClient) AttachVolume(ctx context.Context, instanceId string, volumeId string, _ string) error {
+	dvo, err := m.ec2Client.DescribeVolumes(ctx, DescribeDatafiedVolumesInput(volumeId))
 	if err != nil {
 		return err
 	} else if len(dvo.Volumes) == 0 {
@@ -195,7 +195,7 @@ func (m *MockClient) AttachVolume(instanceId string, volumeId string, _ string) 
 		err := func() error {
 			// /dev/sdh is used in the tests
 			for _, dn := range []string{"/dev/sda", "/dev/sdb", "/dev/sdc", "/dev/sdd"} {
-				if _, err := m.ec2Client.AttachVolume(context.Background(), &ec2.AttachVolumeInput{
+				if _, err := m.ec2Client.AttachVolume(ctx, &ec2.AttachVolumeInput{
 					Device:     &dn,
 					InstanceId: &instanceId,
 					VolumeId:   &id,
@@ -210,13 +210,13 @@ func (m *MockClient) AttachVolume(instanceId string, volumeId string, _ string) 
 		}
 	}
 
-	return ec2.NewVolumeInUseWaiter(m.ec2Client).Wait(context.Background(), &ec2.DescribeVolumesInput{
+	return ec2.NewVolumeInUseWaiter(m.ec2Client).Wait(ctx, &ec2.DescribeVolumesInput{
 		VolumeIds: ids,
 	}, time.Minute)
 }
 
-func (m *MockClient) DetachVolume(instanceId string, volumeId string) error {
-	dvo, err := m.ec2Client.DescribeVolumes(context.Background(), DescribeDatafiedVolumesInput(volumeId))
+func (m *MockClient) DetachVolume(ctx context.Context, instanceId string, volumeId string) error {
+	dvo, err := m.ec2Client.DescribeVolumes(ctx, DescribeDatafiedVolumesInput(volumeId))
 	if err != nil {
 		return err
 	} else if len(dvo.Volumes) == 0 {
@@ -229,7 +229,7 @@ func (m *MockClient) DetachVolume(instanceId string, volumeId string) error {
 	}
 
 	for _, id := range ids {
-		if _, err := m.ec2Client.DetachVolume(context.Background(), &ec2.DetachVolumeInput{
+		if _, err := m.ec2Client.DetachVolume(ctx, &ec2.DetachVolumeInput{
 			InstanceId: &instanceId,
 			VolumeId:   &id,
 			Force:      aws.Bool(true),
@@ -238,12 +238,12 @@ func (m *MockClient) DetachVolume(instanceId string, volumeId string) error {
 		}
 	}
 
-	return ec2.NewVolumeAvailableWaiter(m.ec2Client).Wait(context.Background(), &ec2.DescribeVolumesInput{
+	return ec2.NewVolumeAvailableWaiter(m.ec2Client).Wait(ctx, &ec2.DescribeVolumesInput{
 		VolumeIds: ids,
 	}, time.Minute)
 }
 
-func (m *MockClient) ModifyVolume(volumeId string, req ModifyVolumeRequest) error {
+func (m *MockClient) ModifyVolume(ctx context.Context, volumeId string, req ModifyVolumeRequest) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
