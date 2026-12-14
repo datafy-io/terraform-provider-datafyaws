@@ -205,7 +205,15 @@ func (c *Config) ConfigureProvider(ctx context.Context, client *AWSClient) (*AWS
 	if c.DatafyToken == "" {
 		log.Println("[WARN] Datafy Token was not found for provider. Requests to the Datafy API without a token (datafy_token or DATAFY_TOKEN) fail. See https://registry.terraform.io/providers/datafy-io/datafyaws/latest/docs#configuration for details.")
 	}
-	client.SetDatafyClient(datafy.NewDatafyClient(c.DatafyUrl, c.DatafyToken))
+	datafyClient := datafy.NewDatafyClient(c.DatafyUrl, c.DatafyToken)
+	client.SetDatafyClient(datafyClient)
+
+	if c.DatafyToken != "" && !datafy.TelemetryDisabled() {
+		// Usage reporting is best effort and must never fail provider configuration.
+		if err := datafyClient.ReportUsage(ctx, c.TerraformVersion); err != nil {
+			tflog.Debug(ctx, "Datafy usage report failed", map[string]any{"error": err.Error()})
+		}
+	}
 
 	// API clients (generated).
 	c.sdkv1Conns(client, sess)

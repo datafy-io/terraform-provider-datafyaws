@@ -157,6 +157,12 @@ func drain(response *http.Response) {
 }
 
 func (c *ClientImpl) sendRequest(ctx context.Context, method, endpoint string, body any) (*http.Response, error) {
+	return c.do(ctx, method, fmt.Sprintf("%s/%s", c.url, endpoint), body)
+}
+
+// do sends a request to the absolute URL target, with body (if non-nil) encoded as JSON and the
+// Datafy User-Agent and Authorization headers set.
+func (c *ClientImpl) do(ctx context.Context, method, target string, body any) (*http.Response, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -166,9 +172,12 @@ func (c *ClientImpl) sendRequest(ctx context.Context, method, endpoint string, b
 		bodyReader = bytes.NewReader(b)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("%s/%s", c.url, endpoint), bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Add("User-Agent", fmt.Sprintf("terraform-provider-datafyaws/%s (datafy.io)", version.ProviderVersion))
 	req.Header.Add("Authorization", fmt.Sprintf("Bearer %s", c.token))
