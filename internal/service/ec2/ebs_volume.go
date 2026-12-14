@@ -77,7 +77,7 @@ func ResourceEBSVolume() *schema.Resource {
 				})
 				if len(changes) > 0 {
 					dc := meta.(*conns.AWSClient).DatafyClient()
-					if datafyVolume, datafyErr := dc.GetVolume(diff.Id()); datafyErr == nil {
+					if datafyVolume, datafyErr := dc.GetVolume(ctx, diff.Id()); datafyErr == nil {
 						if datafyVolume.IsManaged {
 							return fmt.Errorf("can't modify datafied EBS Volume (%s). Changed keys: (%s)", diff.Id(), strings.Join(changes, ","))
 						}
@@ -279,7 +279,7 @@ func resourceEBSVolumeCreate(ctx context.Context, d *schema.ResourceData, meta i
 		}
 
 		dc := meta.(*conns.AWSClient).DatafyClient()
-		restoredVolume, err := dc.CreateVolumeFromSnapshot(restoreRequest)
+		restoredVolume, err := dc.CreateVolumeFromSnapshot(ctx, restoreRequest)
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "creating EBS Volume from datafy snapshot (%s): %s", snapshotId, err)
 		}
@@ -309,7 +309,7 @@ func resourceEBSVolumeCreate(ctx context.Context, d *schema.ResourceData, meta i
 		}
 		// A leg carries only its share of a performance array's iops and throughput; the
 		// volume's own values are the ones Datafy reports, as on Read.
-		datafyVolume, err := dc.GetVolume(d.Id())
+		datafyVolume, err := dc.GetVolume(ctx, d.Id())
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "reading EBS Volume (%s) from Datafy: %s", d.Id(), err)
 		}
@@ -349,7 +349,7 @@ func resourceEBSVolumeCreate(ctx context.Context, d *schema.ResourceData, meta i
 			v := int32(aws.Int64Value(input.Throughput))
 			throughput = &v
 		}
-		datafyVolume, err := dc.CreateDatafiedVolume(datafy.CreateVolumeRequest{
+		datafyVolume, err := dc.CreateDatafiedVolume(ctx, datafy.CreateVolumeRequest{
 			AvailabilityZone: aws.StringValue(input.AvailabilityZone),
 			DiskSize:         aws.Int64Value(input.Size),
 			Iops:             iops,
@@ -434,7 +434,7 @@ func resourceEBSVolumeRead(ctx context.Context, d *schema.ResourceData, meta int
 
 		// if not found on aws, it may mean we datafied it and deleted the volume
 		dc := meta.(*conns.AWSClient).DatafyClient()
-		if datafyVolume, err := dc.GetVolume(volumeId); err == nil {
+		if datafyVolume, err := dc.GetVolume(ctx, volumeId); err == nil {
 			// if the volume was replaced (new source due to undatafy), it means the new
 			// volume is now the source volume, and we need to set the "new" values from aws
 			if datafyVolume.ReplacedBy != "" {
@@ -547,7 +547,7 @@ func resourceEBSVolumeUpdate(ctx context.Context, d *schema.ResourceData, meta i
 		// if it was replaced (new source due to undatafy), so we set the new id and the volume properties to the state
 		// and give back control to terraform
 		dc := meta.(*conns.AWSClient).DatafyClient()
-		if datafyVolume, err := dc.GetVolume(d.Id()); err == nil {
+		if datafyVolume, err := dc.GetVolume(ctx, d.Id()); err == nil {
 			if datafyVolume.IsManaged {
 				var sizeGb, iops, throughput *int32
 				var cmpAttr, oldValue, newValue string
@@ -575,7 +575,7 @@ func resourceEBSVolumeUpdate(ctx context.Context, d *schema.ResourceData, meta i
 				if sizeGb == nil && iops == nil && throughput == nil {
 					return append(diags, resourceEBSVolumeRead(ctx, d, meta)...)
 				}
-				if err := dc.ModifyVolume(d.Id(), datafy.ModifyVolumeRequest{SizeGb: sizeGb, Iops: iops, Throughput: throughput}); err != nil {
+				if err := dc.ModifyVolume(ctx, d.Id(), datafy.ModifyVolumeRequest{SizeGb: sizeGb, Iops: iops, Throughput: throughput}); err != nil {
 					return sdkdiag.AppendErrorf(diags, "modifying datafied EBS Volume (%s): %s", d.Id(), err)
 				}
 				if err := waitDatafyVolumeModified(ctx, dc, d.Id(), cmpAttr, oldValue, newValue, d.Timeout(schema.TimeoutUpdate)); err != nil {
@@ -652,7 +652,7 @@ func resourceEBSVolumeDelete(ctx context.Context, d *schema.ResourceData, meta i
 	// the call must go via datafy api - that will also create the snapshot if needed.
 	// if it was replaced, set the new id to the state and give back control to terraform
 	dc := meta.(*conns.AWSClient).DatafyClient()
-	if datafyVolume, err := dc.GetVolume(d.Id()); err == nil {
+	if datafyVolume, err := dc.GetVolume(ctx, d.Id()); err == nil {
 		if datafyVolume.IsManaged {
 			dvo, err := conn.DescribeVolumes(datafy.DescribeDatafiedVolumesInput(d.Id()))
 			if err != nil {
@@ -796,7 +796,7 @@ func waitDatafyVolumeModified(ctx context.Context, dc datafy.Client, id string, 
 			if attr != "size" && attr != "iops" && attr != "throughput" {
 				return nil, "", fmt.Errorf("unsupported attribute: %s", attr)
 			}
-			volume, err := dc.GetVolume(id)
+			volume, err := dc.GetVolume(ctx, id)
 			if err != nil {
 				return nil, "", err
 			}
@@ -821,7 +821,7 @@ func waitDatafyVolumeModified(ctx context.Context, dc datafy.Client, id string, 
 
 // resourceDatafyEBSVolumeCustomizeDiff holds every Datafy rule the EBS volume has, so
 // resourceEBSVolumeCustomizeDiff stays the upstream function and a rebase touches neither.
-func resourceDatafyEBSVolumeCustomizeDiff(_ context.Context, diff *schema.ResourceDiff, meta interface{}) error {
+func resourceDatafyEBSVolumeCustomizeDiff(ctx context.Context, diff *schema.ResourceDiff, meta interface{}) error {
 	autoscaling := diff.Get(datafy.AttrAutoscaling).(bool)
 	performance := diff.Get(datafy.AttrPerformance).(bool)
 
@@ -849,7 +849,7 @@ func resourceDatafyEBSVolumeCustomizeDiff(_ context.Context, diff *schema.Resour
 			)
 			getVolume := func() (*datafy.Volume, error) {
 				volumeOnce.Do(func() {
-					volume, volumeErr = meta.(*conns.AWSClient).DatafyClient().GetVolume(diff.Id())
+					volume, volumeErr = meta.(*conns.AWSClient).DatafyClient().GetVolume(ctx, diff.Id())
 				})
 				return volume, volumeErr
 			}

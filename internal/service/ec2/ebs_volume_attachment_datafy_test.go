@@ -485,7 +485,7 @@ func createDatafyVolumeAttachment(ctx context.Context, v *ec2.Volume, size int) 
 				}
 			}
 
-			acctest.DatafyClient.AttachVolume(aws.StringValue(dvo.InstanceId), aws.StringValue(v.VolumeId), "")
+			acctest.DatafyClient.AttachVolume(ctx, aws.StringValue(dvo.InstanceId), aws.StringValue(v.VolumeId), "")
 			acctest.DatafyClient.SetVolume(aws.StringValue(v.VolumeId), &datafy.Volume{
 				Volume: &types.Volume{
 					Size:       aws.Int32(int32(size)),
